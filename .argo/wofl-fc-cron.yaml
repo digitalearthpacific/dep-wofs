@@ -7,8 +7,6 @@ spec:
   workflowSpec:
     entrypoint: loop-map-wofls
     serviceAccountName: open-data-bucket-writer
-    # Stop Karpenter from removing a node while our pods run on it. Its
-    # consolidation deleted running pods, which failed the run and skipped indexing.
     podMetadata:
       annotations:
         karpenter.sh/do-not-disrupt: "true"
@@ -26,6 +24,13 @@ spec:
       effect: NoSchedule
     nodeSelector:
       karpenter.sh/capacity-type: "spot"
+    # By default, names with fewer than 5 dots (such as sts.us-west-2.amazonaws.com)
+    # are first tried against each cluster search domain. With hundreds of pods,
+    # those extra lookups overwhelm cluster DNS and pods fail to reach AWS.
+    dnsConfig:
+      options:
+        - name: ndots
+          value: "2"
     arguments:
       parameters:
       - name: bucket
@@ -38,11 +43,13 @@ spec:
       - name: fc-version
         value: "0-1-0"
       - name: wofl-image-tag
-        value: "0.2.1"
+        value: "v0.2.4"
       - name: fc-image-tag
         value: "0.1.2"
+      # Landsat 8 scenes can reach the USGS STAC up to 11 days after capture,
+      # so a shorter window misses them. Existing scenes are skipped.
       - name: number-of-days
-        value: 5
+        value: 16
     templates:
     - name: loop-map-wofls
       dag:
@@ -64,7 +71,8 @@ spec:
                 - name: row
                   value: "{{ item.row }}"
           - name: index-wofl-results
-            depends: process-id.Succeeded 
+            # Index whatever succeeded, even if some path/rows failed
+            depends: process-id.AnySucceeded
             templateRef:
               name: stac-items-ingest
               template: stac-items
@@ -75,7 +83,8 @@ spec:
                 - name: prefix
                   value: "dep_ls_wofl/{{ workflow.parameters.wofl-version }}"
           - name: index-fc-results
-            depends: process-id.Succeeded 
+            # Index whatever succeeded, even if some path/rows failed
+            depends: process-id.AnySucceeded
             templateRef:
               name: stac-items-ingest
               template: stac-items
@@ -85,8 +94,12 @@ spec:
                   value: "{{ workflow.parameters.bucket }}"
                 - name: prefix
                   value: "dep_ls_fc/{{ workflow.parameters.fc-version }}"
+          - name: index-date-range
+            template: index-date-range
           - name: ows-index
-            depends: index-fc-results.Succeeded && index-wofl-results.Succeeded
+            depends: >-
+              index-fc-results.Succeeded && index-wofl-results.Succeeded &&
+              index-date-range.Succeeded
             templateRef:
               name: datacube-stac-indexer
               template: stac-indexing
@@ -95,10 +108,10 @@ spec:
                 - name: collections
                 # Need comma separated here
                   value: "dep_ls_wofl,dep_ls_fc"
-                # Set this to the range of dates over which the cron job could
-                # possibly ever run
+                # Only the dates this run could have made scenes for, so each
+                # night indexes hundreds of items rather than every item since 2025
                 - name: datetime
-                  value: "2025/2030"
+                  value: "{{ tasks.index-date-range.outputs.result }}"
                 - name: arguments
                   value: ""
                 - name: bbox
@@ -115,6 +128,24 @@ spec:
                 - name: products
                 # Need space separated here
                   value: "dep_ls_wofl dep_ls_fc"
+    - name: index-date-range
+      # Prints the date range for ows-index: the days searched by process-tile
+      # (number-of-days), plus a day either side so whole days are covered.
+      script:
+        image: "ghcr.io/digitalearthpacific/dep-wofs:{{ workflow.parameters.wofl-image-tag }}"
+        imagePullPolicy: IfNotPresent
+        resources:
+          requests:
+            memory: 100Mi
+            cpu: 0.1
+        command: [ python ]
+        source: |
+          from datetime import datetime, timedelta, timezone
+
+          today = datetime.now(timezone.utc).date()
+          start = today - timedelta(days={{ workflow.parameters.number-of-days }} + 1)
+          end = today + timedelta(days=1)
+          print(f"{start.isoformat()}/{end.isoformat()}")
     - name: generate
       container:
         image: "ghcr.io/digitalearthpacific/dep-wofs:{{ workflow.parameters.wofl-image-tag }}"
@@ -153,8 +184,6 @@ spec:
     - name: process-wofl-tile
       retryStrategy:
         limit: "2"
-        # Always, because a reclaimed spot node leaves the pod in Error,
-        # which OnFailure does not retry
         retryPolicy: Always
       inputs:
         parameters:
@@ -183,8 +212,6 @@ spec:
     - name: process-fc-tile
       retryStrategy:
         limit: "2"
-        # Always, because a reclaimed spot node leaves the pod in Error,
-        # which OnFailure does not retry
         retryPolicy: Always
       inputs:
         parameters:

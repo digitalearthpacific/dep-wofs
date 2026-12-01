@@ -20,6 +20,13 @@ spec:
     operator: Equal
     value: data-processing
     effect: NoSchedule
+  # By default, names with fewer than 5 dots (such as sts.us-west-2.amazonaws.com)
+  # are first tried against each cluster search domain. With hundreds of pods,
+  # those extra lookups overwhelm cluster DNS and pods fail to reach AWS.
+  dnsConfig:
+    options:
+      - name: ndots
+        value: "2"
   arguments:
     parameters:
     - name: version

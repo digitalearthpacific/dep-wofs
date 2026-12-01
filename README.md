@@ -111,37 +111,77 @@ from dep_wofs.processors import wofs
 wofs = wofs(wofls_for_scenes)
 ```
 
+## Versions in production
+
+The STAC collections and OWS layers mix output versions. The version only
+appears in the file paths (for example `.../dep_ls_wofs_summary_annual/0-2-1/...`),
+not in the STAC metadata. As of December 2026:
+
+| Dataset | Years | Version |
+| --- | --- | --- |
+| WOfL (`dep_ls_wofl`) | 1984–2026 | 0.2.0 |
+| Annual summary (`dep_ls_wofs_summary_annual`) | 1984–2019 | 0.2.0 |
+| Annual summary (`dep_ls_wofs_summary_annual`) | 2020–2025 | 0.2.1 |
+| All-time summary (`dep_ls_wofs_summary_alltime`) | 1984–2025 | 0.2.1 |
+
+The 2020–2025 annual summaries were remade at 0.2.1 in November 2026, after
+WOfLs missed by the daily cron were backfilled. The 0.2.0 files for 2020–2024
+and the 1984–2023 all-time summary are still on S3, but are no longer in STAC
+or OWS. Update this table when versions change.
+
 ## Annual updates
 
 The following steps will update the three datasets for a new year. They
-must be run in order.
+must be run in order. "Index" means the three steps under
+[Indexing](#indexing).
 
 1. **Fill in missing WOfLs** with [wofls.yaml](.argo/wofls.yaml). The daily cron
    only looks back a few days, so it's possible to miss scenes. In the workflow, 
     set `years` to `"2026"` and run. (Existing WOfLs are skipped, so this only 
     processes the missing scenes.)
-2. **Index the WOfLs.** Submit the `stac-items-ingest` workflow template with
-   `bucket` set to `dep-public-data` and `prefix` set to `dep_ls_wofl/0-2-0`
-    (or the current version).
+2. **Index the WOfLs** from `dep_ls_wofl/0-2-0` (or the current version).
 3. **Make the annual summary** with [wofs.yaml](.argo/wofs.yaml). Set `years` to
    `"2026"` and run.
-4. **Index the annual summaries.** Submit `stac-items-ingest` with `prefix` set
-   to `dep_ls_wofs_summary_annual/0-2-1` (or the current version).
+4. **Index the annual summaries** from `dep_ls_wofs_summary_annual/0-2-1` (or
+   the current version).
 5. **Make the all-time summary** with
    [wofs_full_history.yml](.argo/wofs_full_history.yml). Set `years` to
    `"1984/2026"` and bump `version` (e.g. `0.2.1` to `0.2.2`), then run. A
    new version is required for this workflow because the data are being replaced,
    not supplemented like for WOfL and annual WOfS.
-6. **Remove the previous all-time summary from STAC.** Submit `stac-delete-items`
-   with `collection` set to `dep_ls_wofs_summary_alltime`.
-   This deletes the collection and all of its items.
-7. **Recreate the all-time summary collection.** Submit `stac-collection-sync` with
-   `environment` set to `production`.
-8. **Index the all-time summary.** Submit `stac-items-ingest` with `prefix` set
-   to `dep_ls_wofs_summary_alltime/0-2-1` (the new version).
+6. **Index the all-time summary** from `dep_ls_wofs_summary_alltime/0-2-2` (the
+   new version). The new items have a new period in their IDs (`..._1984_2026`),
+   so they are added next to the previous year's items.
+7. **Remove the previous all-time summary** (`..._1984_2025` items) from STAC
+   and the datacube. In the STAC database, call `pgstac.delete_item(id,
+   'dep_ls_wofs_summary_alltime')` for each old item ID. In the datacube,
+   archive and then purge the old datasets. Leave the files on S3. Then run
+   `ows-update` for `wofs_ls_summary_alltime` again. Doing this after step 6
+   means the all-time layer is never empty.
 
-Steps 6 to 8 leave the all-time collection empty until indexing finishes, so
-run them together.
+### Indexing
+
+New outputs reach STAC and OWS in three steps, using the shared workflow
+templates in `dep-flux`:
+
+1. **STAC:** submit `stac-items-ingest` with `bucket` set to `dep-public-data`
+   and `prefix` set to the output folder, e.g. `dep_ls_wofl/0-2-0`.
+2. **Datacube:** submit `datacube-stac-indexer` with `collections` set to the
+   STAC collection and `datetime` set to the years added, e.g. `"2026"`. Keep
+   the date range short: one run over 2020–2030 ran out of memory. When
+   existing years were reprocessed under a new version, set `arguments` to
+   `--update-if-exists --allow-unsafe`. Without it, dc-tools refuses to change
+   the file paths of datasets that are already indexed.
+3. **OWS:** submit `datacube-ows-update` with `products` set to the OWS layer
+   name, not the product name:
+
+   | Product | OWS layer |
+   | --- | --- |
+   | `dep_ls_wofl` | `dep_ls_wofl` |
+   | `dep_ls_wofs_summary_annual` | `wofs_ls_summary_annual` |
+   | `dep_ls_wofs_summary_alltime` | `wofs_ls_summary_alltime` |
+
+   The OWS service may keep showing the old date range until its pods restart.
 
 In every workflow, also check that:
 
@@ -156,3 +196,9 @@ In every workflow, also check that:
 - Don't re-index an older prefix after a newer one for the same years. Item IDs
   don't include the version, so indexing replaces matching items and the last
   load wins.
+- The `dnsConfig` block setting `ndots` to `"2"` is still there. Without it,
+  hundreds of pods starting at once overwhelm cluster DNS, and pods fail to
+  reach AWS before doing any work.
+- To find tiles still to do after a run, check for STAC item files on S3, not
+  the run's log. Many pods write the same log file at once and entries get
+  lost, so a rerun based on the log redoes finished tiles.
