@@ -32,7 +32,7 @@ spec:
     - name: version
       value: "0.2.0" 
     - name: image-tag
-      value: "v0.2.4"
+      value: "v0.2.5"
   templates:
   - name: loop-map-wofls
     dag:
