@@ -43,7 +43,7 @@ spec:
       - name: fc-version
         value: "0-1-0"
       - name: wofl-image-tag
-        value: "v0.2.4"
+        value: "v0.2.5"
       - name: fc-image-tag
         value: "0.1.2"
       # Landsat 8 scenes can reach the USGS STAC up to 11 days after capture,
