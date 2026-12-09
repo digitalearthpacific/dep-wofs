@@ -13,7 +13,7 @@ from dep_tools.writers import AwsStacWriter
 from dep_tools.stac_utils import StacCreator
 from pystac import Item
 
-from config import BUCKET, WOFL_DATASET_ID, VERSION
+from config import BUCKET, OUTPUT_COLLECTION_ROOT, WOFL_DATASET_ID, VERSION
 from processors import DepWOfSClassifier
 
 
@@ -64,7 +64,11 @@ def process_wofl_item(item: Item, bucket=BUCKET, version=VERSION):
                 loader=loader,
                 processor=DepWOfSClassifier(),
                 writer=AwsDsCogWriter(itempath),
-                stac_creator=StacCreator(itempath),
+                stac_creator=StacCreator(
+                    itempath,
+                    collection_url_root=OUTPUT_COLLECTION_ROOT,
+                    with_raster=True,
+                ),
                 stac_writer=AwsStacWriter(itempath),
             ).run()
 
