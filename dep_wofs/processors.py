@@ -1,5 +1,7 @@
 """Processors that make WOfLs from Landsat data and summarise them into WOfS."""
 
+import re
+
 from odc.geo.geobox import GeoBox
 from odc.geo.geom import Geometry, unary_intersection
 from odc.stac import load
@@ -89,12 +91,13 @@ class PeriodDatesPostProcessor(XrPostProcessor):
 
     def __init__(self, period: str, **kwargs):
         super().__init__(**kwargs)
-        self.period = period
+        # Work out the dates now so a bad period fails before processing
+        self.dates = period_stac_dates(period)
 
     def process(self, xr: DataArray | Dataset) -> DataArray | Dataset:
         """Post-process the data, then replace its dates with the period's."""
         xr = super().process(xr)
-        xr.attrs["stac_properties"].update(period_stac_dates(self.period))
+        xr.attrs["stac_properties"].update(self.dates)
         return xr
 
 
@@ -108,8 +111,13 @@ def period_stac_dates(period: str) -> dict[str, str]:
 
     Returns:
         ``start_datetime``, ``datetime`` and ``end_datetime`` as RFC 3339 strings.
+
+    Raises:
+        ValueError: If ``period`` is not a year or a range of years.
     """
     years = period.split("/")
+    if len(years) > 2 or not all(re.fullmatch(r"\d{4}", year) for year in years):
+        raise ValueError(f"Expected a year or a range of years, got {period!r}")
     start = f"{years[0]}-01-01T00:00:00Z"
     return dict(
         start_datetime=start,

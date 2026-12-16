@@ -34,7 +34,7 @@ spec:
     - name: version
       value: "0.2.1"  # The version of the data product being made
     - name: image-tag
-      value: "v0.2.5"
+      value: "v0.2.6"
     - name: output-bucket
       value: "dep-public-data"
     - name: output-collection-root
