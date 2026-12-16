@@ -17,13 +17,12 @@ from dep_tools.exceptions import EmptyCollectionError
 from dep_tools.grids import PACIFIC_GRID_30
 from dep_tools.loaders import OdcLoader
 from dep_tools.namers import S3ItemPath
-from dep_tools.processors import XrPostProcessor
 from dep_tools.searchers import PystacSearcher
 from dep_tools.stac_utils import StacCreator
 from dep_tools.task import AwsStacTask as Task
 
 from config import BUCKET, OUTPUT_COLLECTION_ROOT
-from processors import WofsFullHistoryProcessor
+from processors import PeriodDatesPostProcessor, WofsFullHistoryProcessor
 
 
 def main(
@@ -71,7 +70,8 @@ def main(
     )
 
     processor = WofsFullHistoryProcessor()
-    post_processor = XrPostProcessor(
+    post_processor = PeriodDatesPostProcessor(
+        period=datetime,
         convert_to_int16=False,
         extra_attrs=dict(dep_version=version),
     )

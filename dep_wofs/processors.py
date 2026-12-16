@@ -8,7 +8,7 @@ from wofs.virtualproduct import WOfSClassifier
 from xarray import DataArray, Dataset
 
 from dep_tools.grids import gadm_union
-from dep_tools.processors import Processor
+from dep_tools.processors import Processor, XrPostProcessor
 from dep_tools.searchers import PystacSearcher
 
 
@@ -72,6 +72,50 @@ class WofsFullHistoryProcessor(Processor):
         if self.mask_ocean:
             output["frequency_masked"] = mask_to_land(output.frequency)
         return output
+
+
+class PeriodDatesPostProcessor(XrPostProcessor):
+    """An :class:`XrPostProcessor` that dates the output by a requested period.
+
+    Workaround for dep-tools 0.5, which dates each output by the first and last
+    year of the input it found. Tiles from the same run then get different
+    dates, and OWS shows each date as a separate time step. dep-tools 0.6 and
+    later fix this with the ``period`` argument of ``StacTask``.
+
+    Args:
+        period: The period the output covers, as years, e.g. ``"1984/2025"``.
+        **kwargs: Passed to :class:`XrPostProcessor`.
+    """
+
+    def __init__(self, period: str, **kwargs):
+        super().__init__(**kwargs)
+        self.period = period
+
+    def process(self, xr: DataArray | Dataset) -> DataArray | Dataset:
+        """Post-process the data, then replace its dates with the period's."""
+        xr = super().process(xr)
+        xr.attrs["stac_properties"].update(period_stac_dates(self.period))
+        return xr
+
+
+def period_stac_dates(period: str) -> dict[str, str]:
+    """Get STAC date properties for a period of whole years.
+
+    ``datetime`` is the start of the period, as dep-tools 0.5 sets it.
+
+    Args:
+        period: A year or a range of years, e.g. ``"2024"`` or ``"1984/2025"``.
+
+    Returns:
+        ``start_datetime``, ``datetime`` and ``end_datetime`` as RFC 3339 strings.
+    """
+    years = period.split("/")
+    start = f"{years[0]}-01-01T00:00:00Z"
+    return dict(
+        start_datetime=start,
+        datetime=start,
+        end_datetime=f"{years[-1]}-12-31T23:59:59Z",
+    )
 
 
 class WofsProcessor(Processor):
